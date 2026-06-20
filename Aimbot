@@ -1,0 +1,258 @@
+import java.awt.*;
+import java.awt.event.*;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.*;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+
+public class BrawlStarsAimbot {
+    private static final int SMOOTHING = 8;
+    private static final double FOV = 25.0;
+    private static final double PREDICTION_FACTOR = 0.15;
+    private static final int TRIGGER_DELAY = 150;
+    
+    private Robot robot;
+    private boolean isRunning = false;
+    private Point currentMousePos;
+    private List<Brawler> enemies = new ArrayList<>();
+    private Brawler player;
+    private JTextArea logArea;
+    private JFrame frame;
+    
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            try {
+                new BrawlStarsAimbot().createGUI();
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
+    }
+    
+    private void createGUI() throws AWTException {
+        robot = new Robot();
+        frame = new JFrame("Brawl Stars Aimbot");
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setSize(500, 400);
+        frame.setLayout(new BorderLayout());
+        
+        // Kontrol paneli
+        JPanel controlPanel = new JPanel();
+        JButton startButton = new JButton("Start Aimbot");
+        JButton stopButton = new JButton("Stop Aimbot");
+        JButton clearButton = new JButton("Clear Log");
+        
+        startButton.addActionListener(e -> {
+            if (!isRunning) {
+                isRunning = true;
+                new Thread(this::aimbotLoop).start();
+                logMessage("INFO", "Aimbot started!");
+                JOptionPane.showMessageDialog(frame, "Aimbot started!");
+            }
+        });
+        
+        stopButton.addActionListener(e -> {
+            isRunning = false;
+            logMessage("INFO", "Aimbot stopped!");
+            JOptionPane.showMessageDialog(frame, "Aimbot stopped!");
+        });
+        
+        clearButton.addActionListener(e -> {
+            logArea.setText("");
+            logMessage("INFO", "Log cleared!");
+        });
+        
+        controlPanel.add(startButton);
+        controlPanel.add(stopButton);
+        controlPanel.add(clearButton);
+        
+        // Log alanı
+        logArea = new JTextArea();
+        logArea.setEditable(false);
+        JScrollPane scrollPane = new JScrollPane(logArea);
+        
+        frame.add(controlPanel, BorderLayout.NORTH);
+        frame.add(scrollPane, BorderLayout.CENTER);
+        frame.setVisible(true);
+        
+        logMessage("INFO", "Brawl Stars Aimbot initialized successfully");
+    }
+    
+    private void aimbotLoop() {
+        int loopCount = 0;
+        
+        while (isRunning) {
+            try {
+                loopCount++;
+                currentMousePos = MouseInfo.getPointerInfo().getLocation();
+                
+                if (loopCount % 60 == 0) { // Her saniye bir kez durum logla
+                    logMessage("DEBUG", "Aimbot running - Mouse position: (" + 
+                              currentMousePos.x + ", " + currentMousePos.y + ")");
+                }
+                
+                updateGameState();
+                
+                Brawler target = findHighestPriorityTarget();
+                
+                if (target != null) {
+                    if (isInFOV(target)) {
+                        logMessage("TARGET", "Aiming at: " + target.name + 
+                                  " (HP: " + target.hp + ", Level: " + target.level + ")");
+                        
+                        aimAtTarget(target);
+                        
+                        if (shouldAutoFire(target)) {
+                            logMessage("ACTION", "Auto-firing at " + target.name);
+                            robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+                            Thread.sleep(TRIGGER_DELAY);
+                            robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+                        }
+                    } else {
+                        if (loopCount % 30 == 0) { // Her 0.5 saniyede bir FOV dışı hedefleri logla
+                            logMessage("DEBUG", target.name + " is outside FOV");
+                        }
+                    }
+                } else {
+                    if (loopCount % 60 == 0) { // Her saniye bir kez hedef yok logu
+                        logMessage("DEBUG", "No targets available");
+                    }
+                }
+                
+                Thread.sleep(16); // ~60 FPS
+            } catch (Exception e) {
+                logMessage("ERROR", "Exception in aimbot loop: " + e.getMessage());
+                e.printStackTrace();
+            }
+        }
+    }
+    
+    private void updateGameState() {
+        try {
+            enemies.clear();
+            
+            // Rastgele düşmanlar oluştur (simülasyon)
+            for (int i = 0; i < 5; i++) {
+                enemies.add(new Brawler(
+                    "Enemy" + i,
+                    (int)(Math.random() * 800),
+                    (int)(Math.random() * 600),
+                    (int)(Math.random() * 100),
+                    (int)(Math.random() * 5) + 1,
+                    Math.random() * 10 - 5,
+                    Math.random() * 10 - 5
+                ));
+            }
+            
+            // Oyuncu bilgisini güncelle
+            player = new Brawler("Player", 400, 300, 100, 8, 0, 0);
+            
+            logMessage("DEBUG", "Game state updated - " + enemies.size() + " enemies detected");
+        } catch (Exception e) {
+            logMessage("ERROR", "Failed to update game state: " + e.getMessage());
+        }
+    }
+    
+    private Brawler findHighestPriorityTarget() {
+        try {
+            Brawler highestPriority = null;
+            double highestScore = 0;
+            
+            for (Brawler enemy : enemies) {
+                double distance = calculateDistance(player, enemy);
+                double score = (100.0 / enemy.hp) * (10.0 / distance) * (1.0 + enemy.speed);
+                
+                if (score > highestScore) {
+                    highestScore = score;
+                    highestPriority = enemy;
+                }
+            }
+            
+            if (highestPriority != null) {
+                logMessage("DEBUG", "Highest priority target: " + highestPriority.name + 
+                          " (Score: " + String.format("%.2f", highestScore) + ")");
+            }
+            
+            return highestPriority;
+        } catch (Exception e) {
+            logMessage("ERROR", "Error finding target: " + e.getMessage());
+            return null;
+        }
+    }
+    
+    private boolean isInFOV(Brawler target) {
+        try {
+            double angleToTarget = Math.atan2(target.y - player.y, target.x - player.x) * 180 / Math.PI;
+            boolean inFOV = Math.abs(angleToTarget) <= FOV / 2;
+            
+            logMessage("DEBUG", "FOV check for " + target.name + ": " + 
+                      (inFOV ? "IN" : "OUT") + " (Angle: " + 
+                      String.format("%.2f", angleToTarget) + "°)");
+            
+            return inFOV;
+        } catch (Exception e) {
+            logMessage("ERROR", "FOV calculation error: " + e.getMessage());
+            return false;
+        }
+    }
+    
+    private void aimAtTarget(Brawler target) {
+        try {
+            double predictedX = target.x + target.velocityX * PREDICTION_FACTOR;
+            double predictedY = target.y + target.velocityY * PREDICTION_FACTOR;
+            
+            double deltaX = (predictedX - currentMousePos.x) / SMOOTHING;
+            double deltaY = (predictedY - currentMousePos.y) / SMOOTHING;
+            
+            int newX = currentMousePos.x + (int)deltaX;
+            int newY = currentMousePos.y + (int)deltaY;
+            
+            logMessage("ACTION", "Aiming adjustment: (" + 
+                      String.format("%.2f", deltaX) + ", " + 
+                      String.format("%.2f", deltaY) + ")");
+            
+            robot.mouseMove(newX, newY);
+        } catch (Exception e) {
+            logMessage("ERROR", "Aiming error: " + e.getMessage());
+        }
+    }
+    
+    private boolean shouldAutoFire(Brawler target) {
+        try {
+            double distance = calculateDistance(player, target);
+            boolean shouldFire = distance < 200;
+            
+            logMessage("DEBUG", "Auto-fire check for " + target.name + ": " + 
+                      (shouldFire ? "FIRE" : "DON'T FIRE") + 
+                      " (Distance: " + String.format("%.2f", distance) + ")");
+            
+            return shouldFire;
+        } catch (Exception e) {
+            logMessage("ERROR", "Auto-fire check error: " + e.getMessage());
+            return false;
+        }
+    }
+    
+    private double calculateDistance(Brawler b1, Brawler b2) {
+        return Math.sqrt(Math.pow(b1.x - b2.x, 2) + Math.pow(b1.y - b2.y, 2));
+    }
+    
+    private void logMessage(String level, String message) {
+        SimpleDateFormat dateFormat = new SimpleDateFormat("HH:mm:ss");
+        String timestamp = dateFormat.format(new Date());
+        String logEntry = "[" + timestamp + "] [" + level + "] " + message + "\n";
+        
+        SwingUtilities.invokeLater(() -> {
+            logArea.append(logEntry);
+            // Otomatik olarak en son loga scroll yap
+            logArea.setCaretPosition(logArea.getDocument().getLength());
+        });
+        
+        // Konsola da logla
+        System.out.println(logEntry.trim());
+    }
+    
+    private static class Brawler {
+        String name;
+       
